@@ -1,4 +1,5 @@
 from lead.signals import LeadSignal
+from response import shared
 from response.admission import load_commitment, record_commitment_progress
 from response.calendar import ResponseActual, append_actual, demo_at, read_progress
 from score.beats import require_beat, response_window
@@ -24,6 +25,7 @@ def consume_lead_signal(connection, signal: LeadSignal, *, beat: int) -> str:
         raise Conflict('signal must arrive at the opening of its beat')
     record_commitment_progress(connection, commitment, lead_action_id=signal.action_id,
                                lead_beat=signal.beat, response_beat=None)
+    shared.announce_response(connection, signal.session_id)
     return 'delivered'
 
 

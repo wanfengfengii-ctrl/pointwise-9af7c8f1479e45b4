@@ -36,6 +36,15 @@ def get_lead_grant(connection, permit_id) -> LeadGrant:
                      row['response_station'], tuple(json.loads(row['candidates'])), row['fingerprint'])
 
 
+def find_lead_grant(connection, session_id) -> LeadGrant | None:
+    require_id(session_id, 'session_id')
+    row = connection.execute('SELECT * FROM lead_grants WHERE session_id = ?', (session_id,)).fetchone()
+    if row is None:
+        return None
+    return LeadGrant(row['permit_id'], row['session_id'], row['lead_station'],
+                     row['response_station'], tuple(json.loads(row['candidates'])), row['fingerprint'])
+
+
 def install_permit(connection, permit) -> LeadGrant:
     grant = LeadGrant(permit.permit_id, permit.session_id, permit.lead_station,
                       permit.response_station, permit.candidates, permit.fingerprint)

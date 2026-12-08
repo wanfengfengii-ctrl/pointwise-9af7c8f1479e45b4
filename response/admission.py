@@ -65,6 +65,10 @@ def load_commitment(connection, session_id) -> ResponseCommitment | None:
 
 
 def _quote(connection, session_id, station_id, candidates) -> AdmissionResult:
+    from response.shared import group_quote, membership
+    group = membership(connection, session_id)
+    if group is not None:
+        return group_quote(connection, group, session_id, candidates)
     closed = read_progress(connection, session_id, station_id)
     occupied = read_occupied_beats(connection, session_id, station_id, after=closed)
     opportunities = []

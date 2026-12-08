@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from response import shared
 from response.admission import ResponseCommitment, load_commitment
 from response.calendar import DemoBooking, book_demo, find_demo, read_occupied_beats, read_progress
 from score.beats import require_beat, response_window
@@ -30,6 +31,9 @@ def request_demo(connection, session_id, station_id, demo_id, beat) -> DemoDecis
             if existing.beat != beat:
                 return DemoDecision('conflict', reason='demo_id_in_use')
             return DemoDecision('accepted', existing)
+        group = shared.membership(connection, session_id)
+        if group is not None:
+            return _request_group_demo(connection, group, session_id, station_id, demo_id, beat, closed)
         commitment = load_commitment(connection, session_id)
         current = closed
         if commitment is not None and commitment.lead_beat is not None:
@@ -45,3 +49,23 @@ def request_demo(connection, session_id, station_id, demo_id, beat) -> DemoDecis
                 return DemoDecision('conflict', reason='response_opportunity_exhausted')
         booking = book_demo(connection, DemoBooking(session_id, station_id, demo_id, beat))
         return DemoDecision('accepted', booking)
+
+
+def _request_group_demo(connection, group, session_id, station_id, demo_id, beat, closed) -> DemoDecision:
+    commitments = shared.member_commitments(connection, group)
+    current = closed
+    for commitment in commitments.values():
+        if commitment is not None and commitment.lead_beat is not None:
+            current = max(current, commitment.lead_beat)
+    if beat <= current:
+        return DemoDecision('conflict', reason='demo_beat_not_future')
+    occupied = shared.group_occupied_beats(connection, group, after=closed)
+    if beat in occupied:
+        return DemoDecision('conflict', reason='demo_beat_occupied')
+    occupied.add(beat)
+    hard = shared.hard_windows(connection, group, commitments)
+    choices = [shared.outstanding_choices(commitments[member], closed) for member in group.members]
+    if not shared.commitments_fulfillable(occupied, hard, choices):
+        return DemoDecision('conflict', reason='response_opportunity_exhausted')
+    booking = book_demo(connection, DemoBooking(session_id, station_id, demo_id, beat))
+    return DemoDecision('accepted', booking)

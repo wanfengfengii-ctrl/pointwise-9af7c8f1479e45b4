@@ -17,13 +17,14 @@ from issue.lookup import lookup_permit
 from issue.preview import preview_score
 from lead import admission as lead_admission, receipts, signals
 from lead.play import perform_lead
-from response import admission as response_admission, calendar
-from response.clock import advance_clock, read_clock
+from response import admission as response_admission, calendar, shared
+from response.clock import advance_clock, advance_group_clock, read_clock
 from response.demos import request_demo
 from response.play import consume_lead_signal
 from review import archive
 from review.close import close_session
 from score import drafts, revisions, sessions, stations
+from score.beats import require_beat
 from score.stations import Conflict, Unavailable, require_id, transaction
 
 
@@ -60,6 +61,7 @@ def initialize_workspace(root, sample=None) -> Workspace:
     with workspace.open('response') as response:
         calendar.init_schema(response)
         response_admission.init_schema(response)
+        shared.init_schema(response)
     if sample is not None:
         _import_sample(workspace, Path(sample))
     return workspace
@@ -91,6 +93,7 @@ class Application:
             '/demo': self.demo, '/lead': self.lead, '/lead-state': self.lead_state,
             '/advance': self.advance, '/state': self.state,
             '/close': self.close, '/archive': self.archive,
+            '/shared-response': self.shared_response, '/shared-advance': self.shared_advance,
             '/fixture/links': self.set_links, '/fixture/replay': self.replay,
         }
 
@@ -164,6 +167,8 @@ class Application:
 
     def advance(self, session_id, station_id, target):
         with self.workspace.open('response') as response, self.workspace.open('lead') as lead:
+            if shared.membership(response, session_id) is not None:
+                raise Conflict('session belongs to a shared response group')
             observed = []
 
             def receive_at(beat):
@@ -180,11 +185,59 @@ class Application:
 
     def state(self, session_id, station_id):
         with self.workspace.open('response') as response, transaction(response, write=False):
-            return {
+            result = {
                 'closed_beat': read_clock(response, session_id, station_id),
                 'bookings': [asdict(item) for item in calendar.read_bookings(response, session_id, station_id)],
                 'actions': [asdict(item) for item in calendar.read_response_actuals(response, session_id, station_id)],
             }
+            if shared.membership(response, session_id) is not None:
+                result['commitment'] = shared.commitment_view(response, session_id)
+            return result
+
+    def shared_response(self, group_id, session_ids):
+        pair = shared.require_session_pair(session_ids)
+        with self.workspace.open('coordinator') as coordinator, self.workspace.open('response') as response:
+            with transaction(response):
+                group = shared.find_group(response, group_id)
+                if group is not None:
+                    if set(group.members) != set(pair):
+                        raise Conflict('group id already identifies another session pair')
+                else:
+                    pair_sessions = tuple(sessions.get_session(coordinator, session_id)
+                                          for session_id in pair)
+                    group = shared.establish_group(response, group_id, pair_sessions)
+                return {
+                    'group_id': group.group_id,
+                    'session_ids': list(group.members),
+                    'station_id': group.station_id,
+                    'policy': group.policy,
+                }
+
+    def shared_advance(self, group_id, target):
+        require_id(group_id, 'group_id')
+        target = require_beat(target)
+        with self.workspace.open('response') as response, self.workspace.open('lead') as lead:
+            group = shared.get_group(response, group_id)
+            ready = all(
+                response_admission.load_commitment(response, member) is not None
+                and lead_admission.find_lead_grant(lead, member) is not None
+                for member in group.members
+            )
+            if not ready:
+                return {'status': 'pending', 'reason': 'permits_not_installed'}
+            observed = []
+
+            def receive_at(member, beat):
+                if not self.links['signal']:
+                    raise Unavailable('field signal link is unavailable')
+                events = signals.signals_at(lead, member, beat)
+                observed.extend(events)
+                return events
+
+            result = advance_group_clock(response, group, target, receive_at)
+            for event in observed:
+                signals.record_delivery(lead, event, delivered=True)
+            return result
 
     def close(self, session_id, permit_id):
         with (self.workspace.open('coordinator') as coordinator,
