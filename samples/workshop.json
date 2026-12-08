@@ -1,0 +1,8 @@
+{
+  "stations": [
+    {"station_id": "west", "role": "lead"},
+    {"station_id": "east", "role": "response"}
+  ],
+  "session": {"session_id": "morning", "lead_station": "west", "response_station": "east"},
+  "score": {"candidates": [4, 7], "demo_plan": [5, 8]}
+}

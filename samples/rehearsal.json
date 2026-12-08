@@ -1,0 +1,8 @@
+{
+  "permit_id": "morning-echo",
+  "preview_windows": [[5, 6], [8, 9]],
+  "demos": [{"demo_id": "texture", "beat": 5}, {"demo_id": "pulse", "beat": 8}],
+  "lead_beat": 7,
+  "finish_beat": 9,
+  "expected_timeline": [["demo", 5], ["lead", 7], ["demo", 8], ["response", 9]]
+}
